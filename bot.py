@@ -59,7 +59,7 @@ async def text_to_voice_ogg(text: str) -> bytes:
         "model_id": "eleven_v3",
         "language_code": "kk",
         "voice_settings": {
-            "stability": 0.55,
+            "stability": 0.75,
             "similarity_boost": 0.75,
         },
     }
