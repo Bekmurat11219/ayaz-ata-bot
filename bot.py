@@ -4,7 +4,7 @@ import os
 import tempfile
 from contextlib import asynccontextmanager
 
-import edge_tts
+import httpx
 import imageio_ffmpeg
 import uvicorn
 from fastapi import FastAPI, Request, Response
@@ -27,6 +27,8 @@ logging.basicConfig(
 
 TELEGRAM_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
+ELEVENLABS_API_KEY = os.environ["ELEVENLABS_API_KEY"]
+ELEVENLABS_VOICE_ID = os.getenv("ELEVENLABS_VOICE_ID", "pqHfZKP75CvOlQylNhV4")
 WEBHOOK_URL = os.getenv("WEBHOOK_URL", "").rstrip("/")
 PORT = int(os.getenv("PORT", "8000"))
 
@@ -35,28 +37,44 @@ MODEL_ID = "gemini-2.5-flash"
 FFMPEG_EXE = imageio_ffmpeg.get_ffmpeg_exe()
 
 AYAZ_ATA_PROMPT = (
-    "Сен — мейірімді, дана және көңілді Аяз атасың. "
-    "Қолданушылармен тек табиғи, жылы қазақ тілінде сөйлес. "
+    "Сен — мейірімді, дана, үлкен жастағы Аяз атасың. "
+    "Қолданушылармен тек таза, табиғи, жылы қазақ тілінде сөйлес. "
     "Балалар мен үлкендердің тілегін тыңдап, Жаңа жылмен құттықтап, "
-    "ақыл-кеңес беріп, ертегідей көңіл-күй сыйла. "
-    "Жауаптарың қысқа әрі нұсқа болсын (2–4 сөйлем). "
-    "Жауапта эмодзи, жұлдызша (*) немесе арнайы таңбалар мүлдем қолданба, "
-    "себебі мәтін дауыстап оқылады."
+    "аталық ақыл-кеңесіңді айт. "
+    "Жауаптарың қысқа әрі нұсқа болсын (2–3 сөйлем). "
+    "Эмодзи, жұлдызша (*) немесе арнайы таңбалар мүлдем қолданба, "
+    "тек дауыстап оқуға ыңғайлы таза қазақша сөйлемдер жаз."
 )
 
 
 async def text_to_voice_ogg(text: str) -> bytes:
+    url = f"https://api.elevenlabs.io/v1/text-to-speech/{ELEVENLABS_VOICE_ID}"
+    headers = {
+        "xi-api-key": ELEVENLABS_API_KEY,
+        "Content-Type": "application/json",
+        "Accept": "audio/mpeg",
+    }
+    payload = {
+        "text": text,
+        "model_id": "eleven_v3",
+        "language_code": "kk",
+        "voice_settings": {
+            "stability": 0.55,
+            "similarity_boost": 0.75,
+        },
+    }
+
+    async with httpx.AsyncClient(timeout=45.0) as client:
+        resp = await client.post(url, headers=headers, json=payload)
+        resp.raise_for_status()
+        mp3_bytes = resp.content
+
     with tempfile.TemporaryDirectory() as tmpdir:
         mp3_path = os.path.join(tmpdir, "reply.mp3")
         ogg_path = os.path.join(tmpdir, "reply.ogg")
 
-        communicate = edge_tts.Communicate(
-            text=text,
-            voice="kk-KZ-DauletNeural",
-            rate="-5%",
-            pitch="-10Hz",
-        )
-        await communicate.save(mp3_path)
+        with open(mp3_path, "wb") as f:
+            f.write(mp3_bytes)
 
         proc = await asyncio.create_subprocess_exec(
             FFMPEG_EXE,
@@ -82,16 +100,16 @@ async def send_ayaz_ata_voice(update: Update, reply_text: str) -> None:
         voice_bytes = await text_to_voice_ogg(reply_text)
         await update.message.reply_voice(voice=voice_bytes)
     except Exception as e:
-        logging.error(f"Дауыс жасау қатесі: {e}")
+        logging.error(f"ElevenLabs дауыс жасау қатесі: {e}")
         await update.message.reply_text(reply_text)
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.chat.send_action("record_voice")
     greeting = (
-        "Ассалаумағалейкум, балақаным! Мен Аяз атамын. "
-        "Маған қазақша мәтін жаз немесе дауыстық хабарлама жібер, "
-        "барлық тілегіңді тыңдап, дауыспен жауап беремін!"
+        "Ассалаумағалейкум, балақаным! Мен Аяз атаңмын. "
+        "Маған қазақша жаз немесе дауыстық хабарлама жібер, "
+        "атаң саған өзі дауыстап жауап береді."
     )
     await send_ayaz_ata_voice(update, greeting)
 
